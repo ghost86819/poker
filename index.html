@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百家樂計算機（可輸入已出現的牌）</title>
+<style>
+  :root { --gap: 10px; --pad: 12px; --tap: 46px; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", Arial, sans-serif; margin: 0; background:#0b1020; color:#f3f5ff; -webkit-font-smoothing: antialiased; }
+  header { padding: 20px var(--pad); background: linear-gradient(90deg,#0b1020,#0f1b3a); border-bottom: 1px solid #213054; }
+  header h1 { margin: 0 0 6px; font-size: 20px; line-height:1.25; }
+  header p { margin: 0; opacity: .85; font-size: 14px; }
+  main { padding: 18px var(--pad) 80px; max-width: 1100px; margin: auto; }
+  .grid { display: grid; gap: var(--gap); }
+  @media (min-width: 900px){ .grid-3 { grid-template-columns: 1.1fr 1fr 1fr; } }
+  section { background: #121a33; border: 1px solid #263b6a; border-radius: 10px; padding: 14px; }
+  h2 { margin: 0 0 10px; font-size: 16px; }
+  .row { display: flex; gap: var(--gap); flex-wrap: wrap; align-items: center; }
+  label { font-size: 14px; opacity: .9; }
+  input[type="number"], input[type="text"], select {
+    background:#0e1530; color:#eaf0ff; border:1px solid #314a86; border-radius:8px; padding:8px 10px; outline:none; min-width: 0;
+  }
+  input[type="range"] { width: 220px; }
+  .small { font-size: 12px; opacity:.8; }
+  button { background:#3757c8; color:white; border:none; border-radius:10px; padding:10px 14px; cursor:pointer; font-size:14px; line-height:1; min-height:var(--tap); touch-action:manipulation; }
+  button.secondary { background:#24365f; }
+  button.danger { background:#9b2644; }
+  button:disabled { opacity:.6; cursor:not-allowed; }
+  /* 點擊加入後的閃爍動畫 */
+  @keyframes flashAdd { 0%{background:#1f6d3a; box-shadow:0 0 0 0 rgba(40,200,120,.8); transform:scale(1);} 40%{background:#2a8d4d; box-shadow:0 0 0 4px rgba(40,200,120,0); transform:scale(1.03);} 70%{background:#3757c8; transform:scale(0.995);} 100%{background:#3757c8; transform:scale(1);} }
+  button.flash-add { animation: flashAdd .55s ease; }
+  .card-bar { display:grid; grid-template-columns: repeat(7, minmax(80px, 1fr)); gap:8px; }
+  .pill { background:#0e1530; border:1px solid #314a86; padding:8px 12px; border-radius:999px; display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:40px; }
+  /* 剩餘牌：桌機預設 4 欄，自動換行 */
+  #stock { display:grid; grid-template-columns:repeat(4, minmax(82px,1fr)); gap:8px; max-width:520px; }
+  #stock .pill { justify-content:space-between; }
+  .pill b { font-variant-numeric: tabular-nums; }
+  .muted { opacity:.8; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding:8px 10px; border-bottom: 1px solid #263b6a; }
+  th { text-align:left; color:#b9c9ff; font-weight:600; }
+  .kpi { display:flex; gap:12px; }
+  .kpi .box { flex:1; background:#0e1530; border:1px solid #314a86; border-radius:10px; padding:12px; }
+  /* 結果區兩行三列固定版型（包含超級六） */
+  .results-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .results-grid .box { background:#0e1530; border:1px solid #314a86; border-radius:10px; padding:12px; min-width:0; }
+  @media (min-width:900px){
+    /* 讓結果區在桌機橫向佔滿，避免每欄過窄換行 */
+    .results-section { grid-column:1 / -1; }
+    .results-grid { grid-template-columns:repeat(3, minmax(150px,1fr)); }
+    .results-grid .big { font-size:28px; }
+  }
+  @media (max-width:640px){
+    .results-grid { grid-template-columns:repeat(2,1fr); gap:8px; }
+    .results-grid .big { font-size:18px; }
+    .results-grid .box { 
+      padding:8px; 
+      min-width:0;
+      overflow:hidden;
+    }
+    .results-grid .box h3 {
+      white-space:nowrap;
+      overflow:hidden;
+      text-overflow:ellipsis;
+    }
+  }
+  .box h3 { margin:0 0 6px; font-size:13px; color:#b9c9ff; font-weight:600; }
+  .big { font-size: 28px; font-weight: 700; }
+  .tag { font-size: 11px; opacity: .85; background:#1a2650; padding:2px 6px; border-radius: 6px; border:1px solid #2c478e; }
+  .seen { display:flex; gap:8px; flex-wrap:wrap; }
+  .chip { background:#223461; border:1px solid #3253a1; padding:8px 12px; border-radius:999px; font-size:13px; }
+  .footnote { opacity:.75; font-size:12px; }
+  /* 牌面按鈕容器 (桌機) */
+  #rankButtons { display:grid; grid-template-columns:repeat(4,minmax(56px,1fr)); gap:8px; width:100%; }
+  #rankButtons button { flex:0 0 auto; padding:10px 0; font-weight:600; }
+
+  /* ===== 行動版優化 ===== */
+  @media (max-width: 900px){
+    main.grid-3 { display:flex; flex-direction:column; }
+    header h1 { font-size: 18px; }
+  }
+  @media (max-width: 640px){
+    :root { --gap: 8px; --pad: 14px; }
+    body { font-size: 15px; }
+    header { padding:14px var(--pad); }
+    header h1 { font-size: 17px; }
+    header p { font-size:13px; }
+    main { padding:14px var(--pad) 60px; }
+    h2 { font-size:15px; }
+    .row { gap:8px; }
+    button { flex:1 1 auto; font-size:15px; padding:12px 14px; }
+    /* 手機版計算按鈕加寬 */
+    #recalc { flex:2; min-width:120px; }
+    input[type="number"], input[type="text"], select { padding:10px 12px; font-size:15px; min-height:var(--tap); }
+    input[type="range"] { width:100%; }
+  /* 移除原本在小螢幕把 .kpi 改成縱向的設定，保留橫向排成兩行 */
+  /* .kpi { flex-direction:column; } */
+    .big { font-size: 26px; }
+    .card-bar { grid-template-columns: repeat(3, minmax(90px,1fr)); }
+    .pill { padding:10px 14px; }
+  .chip { padding:8px 12px; font-size:14px; }
+  #rankButtons { grid-template-columns:repeat(4,1fr); }
+  #rankButtons button { padding:14px 0; font-size:15px; }
+    /* 使剩餘牌橫向可捲動：*/
+  /* 手機：改為 3 欄並放寬寬度 */
+  #stock { grid-template-columns:repeat(3, minmax(70px,1fr)); max-width:100%; }
+    table { font-size:13px; }
+    th,td { padding:6px 6px; }
+  }
+  @media (min-width:640px){
+    #stock { grid-template-columns:repeat(4, minmax(82px,1fr)); max-width:520px; }
+  }
+  @media (max-width: 420px){
+    body { font-size:14px; }
+    .big { font-size:24px; }
+    button { font-size:14px; }
+    .pill { font-size:13px; }
+    .chip { font-size:13px; }
+  #rankButtons { grid-template-columns:repeat(3,1fr); }
+  #rankButtons button { padding:12px 0; font-size:14px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>百家樂計算機（可輸入已出現的牌）</h1>
+</header>
+
+<main class="grid grid-3">
+  <section>
+    <h2 style="margin-top:0">輸入已出現的牌</h2>
+    <div id="rankButtons" class="row" style="margin:4px 0 10px; flex-wrap:wrap;"></div>
+    <div class="seen-wrapper" style="margin-top:4px;">
+      <div class="row" style="justify-content:space-between;align-items:center;">
+        <div class="small" style="font-weight:600;">已加入的牌 <span id="seenCount" class="tag" style="background:#223461;border-color:#3253a1;">0</span></div>
+        <button id="seenToggle" class="secondary" style="padding:6px 10px;font-size:12px;">展開</button>
+      </div>
+      <div id="seen" class="seen" style="margin-top:8px; display:none;"></div>
+      <div class="row" style="margin-top:10px;">
+        <button id="undo" class="secondary" style="flex:1;">撤銷</button>
+        <button id="clear" class="danger" style="flex:1;">清空</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+  <h2 style="margin-top:4px">期望值</h2>
+  <div class="results-grid">
+      <div class="box">
+        <h3>莊</h3>
+        <div class="big mono" id="bankerP">–</div>
+      </div>
+      <div class="box">
+        <h3>閒</h3>
+        <div class="big mono" id="playerP">–</div>
+      </div>
+      <div class="box">
+        <h3>對子</h3>
+        <div class="big mono" id="pairComboP">–</div>
+      </div>
+      <div class="box">
+        <h3>超級六真數(>48)</h3>
+        <div class="big mono" id="super6True">–</div>
+      </div>
+      <div class="row" style="margin-bottom:6px;">
+        <span id="status" class="small muted" style="flex:1;min-height:18px;">期望值會自動更新</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>剩餘牌張數</h2>
+  <div id="stock" class="card-bar" style="margin-top:6px"></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  // ------- 基本資料 -------
+  const RANKS = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
+  const RANK_VALUE = { "A":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9,"10":0,"J":0,"Q":0,"K":0 };
+  
+  // 超級六流水數對應表
+  const SUPER6_VALUES = { 0:-2, 1:-1, 2:-1, 3:-4, 4:-1, 5:-1, 6:-18, 7:13, 8:12, 9:9 };
+
+  // ------- 狀態 -------
+  let decks = 8;
+  let baseCounts = {};   // 初始各牌張數（依副數）
+  let seen = [];         // 已輸入的牌（字串 rank）
+  let history = [];      // 用於撤銷
+  let counts = {};       // 目前剩餘各牌張數（baseCounts - seen）
+
+  // ------- DOM -------
+  const $ = (id) => document.getElementById(id);
+  const rankButtonsDiv = $("rankButtons");
+  const seenDiv = $("seen");
+  const stockDiv = $("stock");
+  // const stockTable = $("stockTable"); // 已移除表格
+  const statusSpan = $("status");
+  const bankerP = $("bankerP");
+  const playerP = $("playerP");
+  const pairComboP = $("pairComboP");
+  const super6True = $("super6True");
+  // 移除手動輸入：僅按鈕加入
+  const undoBtn = $("undo");
+  const clearBtn = $("clear");
+  const seenToggle = $("seenToggle");
+  const seenCount = $("seenCount");
+
+  // ------- 初始化 -------
+  function initBaseCounts() {
+    baseCounts = {};
+    for (const r of RANKS) baseCounts[r] = 4 * decks; // 每副四張每個 rank
+  }
+  function recomputeCounts() {
+    counts = {...baseCounts};
+    for (const r of seen) {
+      if (counts[r] > 0) counts[r]--;
+    }
+  }
+
+  function updateUI() {
+    // seen chips
+    seenDiv.innerHTML = "";
+  seen.forEach((r, idx) => {
+      const chip = document.createElement("div");
+      chip.className = "chip";
+      chip.textContent = r;
+      chip.title = "點擊移除這張已出牌";
+      chip.style.cursor = "pointer";
+      chip.onclick = () => {
+        history.push([...seen]);
+        seen.splice(idx, 1);
+        recomputeCounts();
+        updateUI();
+      };
+      seenDiv.appendChild(chip);
+    });
+  seenCount.textContent = seen.length;
+
+    // stock pills
+    stockDiv.innerHTML = "";
+    RANKS.forEach(r => {
+      const pill = document.createElement("div");
+      pill.className = "pill";
+  const left = document.createElement("span");
+  left.innerHTML = `<b>${r}</b>`;
+  const right = document.createElement("b");
+  right.textContent = counts[r] ?? 0;
+  pill.append(left, right);
+      stockDiv.appendChild(pill);
+    });
+
+  // 已移除表格顯示
+
+    // buttons enabled/disabled
+    for (const btn of rankButtonsDiv.querySelectorAll("button[data-r]")) {
+      const r = btn.getAttribute("data-r");
+      btn.disabled = counts[r] <= 0; // 不能加超過剩餘
+    }
+    undoBtn.disabled = history.length === 0;
+    
+    // 自動重新計算期望值
+    exactCompute();
+  }
+
+  function rebuildRankButtons() {
+    rankButtonsDiv.innerHTML = "";
+    RANKS.forEach(r => {
+      const b = document.createElement("button");
+      b.textContent = r;
+      b.setAttribute("data-r", r);
+      b.onclick = () => {
+        if (counts[r] > 0) {
+          history.push([...seen]);
+          seen.push(r);
+          recomputeCounts();
+          updateUI(); // 這會自動觸發 exactCompute()
+          // 觸發閃爍動畫
+          b.classList.remove('flash-add'); // 允許連點重播
+          void b.offsetWidth; // 強制重排以重新啟動動畫
+          b.classList.add('flash-add');
+        }
+      };
+      rankButtonsDiv.appendChild(b);
+    });
+  }
+
+  function resetAll() {
+    seen = [];
+    history = [];
+    initBaseCounts();
+    recomputeCounts();
+    rebuildRankButtons();
+    updateUI();
+    showEmptyResults();
+  }
+
+  function showEmptyResults() {
+    bankerP.textContent = "–";
+    playerP.textContent = "–";
+    pairComboP.textContent = "–";
+    super6True.textContent = "–";
+  }
+
+  // ------- 精算：列舉所有可能發牌組合 -------
+  const VALS = RANKS.map(r=>RANK_VALUE[r]);
+
+  function exactCompute(){
+    const start = performance.now();
+    const totalRemain = RANKS.reduce((s,r)=>s+counts[r],0);
+    if(totalRemain < 4){
+      showEmptyResults();
+      statusSpan.textContent = '剩餘牌不足4張';
+      return;
+    }
+    
+    statusSpan.textContent = '計算中...';
+    
+    // 使用陣列形式 countsArr
+    const c = RANKS.map(r=>counts[r]);
+    let P=0,B=0,T=0, PP=0, BP=0, EP=0; // 累計機率
+    let totalProb = 0;
+    const nRanks = RANKS.length;
+
+    // 遞迴抽取初始牌 (4 張)：順序 P1,B1,P2,B2
+    function drawInitial(idx, totalCards, weight, p1,p2,b1,b2){
+      if(idx===4){
+        // Pair 標記 (初始兩張)
+        const playerPair = (p1===p2);
+        const bankerPair = (b1===b2);
+        const pTotal = (VALS[p1] + VALS[p2]) % 10;
+        const bTotal = (VALS[b1] + VALS[b2]) % 10;
+        if(pTotal>=8 || bTotal>=8){
+          // natural
+            if(pTotal>bTotal) P+=weight; else if(bTotal>pTotal) B+=weight; else T+=weight;
+            if(playerPair) { PP+=weight; }
+            if(bankerPair) { BP+=weight; }
+            if(playerPair || bankerPair) { EP+=weight; }
+            totalProb += weight; return;
+        }
+        // Player action
+        if(pTotal<=5){
+          // enumerate player third
+          for(let r=0;r<nRanks;r++) if(c[r]>0){
+            const wP3 = weight * c[r]/(totalCards);
+            c[r]--;
+            const pFinal = (pTotal + VALS[r]) % 10;
+            // Banker action depends on rules
+            const bBase = bTotal;
+            const ptv = VALS[r];
+            const bankerDraws = (
+              bBase<=2 ||
+              (bBase===3 && ptv!==8) ||
+              (bBase===4 && ptv>=2 && ptv<=7) ||
+              (bBase===5 && ptv>=4 && ptv<=7) ||
+              (bBase===6 && (ptv===6 || ptv===7))
+            );
+            if(bankerDraws){
+              const totalAfterP3 = totalCards-1;
+              if(totalAfterP3>0){
+                for(let rb=0;rb<nRanks;rb++) if(c[rb]>0){
+                  const wB3 = wP3 * c[rb]/totalAfterP3;
+                  c[rb]--;
+                  const bFinal = (bBase + VALS[rb]) % 10;
+                  if(pFinal>bFinal) P+=wB3; else if(bFinal>pFinal) B+=wB3; else T+=wB3;
+                  if(playerPair) PP+=wB3; if(bankerPair) BP+=wB3; if(playerPair||bankerPair) EP+=wB3; totalProb+=wB3;
+                  c[rb]++;
+                }
+              }
+            } else {
+              if(pFinal>bBase) P+=wP3; else if(bBase>pFinal) B+=wP3; else T+=wP3;
+              if(playerPair) PP+=wP3; if(bankerPair) BP+=wP3; if(playerPair||bankerPair) EP+=wP3; totalProb+=wP3;
+            }
+            c[r]++;
+          }
+        } else { // Player stands (6/7)
+          if(bTotal<=5){
+            for(let rb=0;rb<nRanks;rb++) if(c[rb]>0){
+              const wB3 = weight * c[rb]/(totalCards);
+              c[rb]--;
+              const bFinal = (bTotal + VALS[rb]) % 10;
+              if(pTotal>bFinal) P+=wB3; else if(bFinal>pTotal) B+=wB3; else T+=wB3;
+              if(playerPair) PP+=wB3; if(bankerPair) BP+=wB3; if(playerPair||bankerPair) EP+=wB3; totalProb+=wB3;
+              c[rb]++;
+            }
+          } else { // both stand
+            if(pTotal>bTotal) P+=weight; else if(bTotal>pTotal) B+=weight; else T+=weight;
+            if(playerPair) PP+=weight; if(bankerPair) BP+=weight; if(playerPair||bankerPair) EP+=weight; totalProb+=weight;
+          }
+        }
+        return;
+      }
+      // decide whose card
+      const who = (idx===0 || idx===2) ? 'P' : 'B';
+      for(let r=0;r<nRanks;r++) if(c[r]>0){
+        const w = weight * c[r]/totalCards;
+        c[r]--;
+        if(who==='P'){
+          if(idx===0) drawInitial(idx+1, totalCards-1, w, r, p2, b1,b2);
+          else drawInitial(idx+1, totalCards-1, w, p1, r, b1,b2);
+        } else {
+          if(idx===1) drawInitial(idx+1, totalCards-1, w, p1,p2, r, b2);
+          else drawInitial(idx+1, totalCards-1, w, p1,p2, b1, r);
+        }
+        c[r]++;
+      }
+    }
+    drawInitial(0, totalRemain, 1, -1,-1,-1,-1);
+
+    if(totalProb===0){ 
+      showEmptyResults(); 
+      statusSpan.textContent='無有效組合'; 
+      return; 
+    }
+    
+    // 計算機率
+    const pBanker = B/totalProb;
+    const pPlayer = P/totalProb;
+    const pTie = T/totalProb;
+    const pPlayerPair = PP/totalProb;
+    const pBankerPair = BP/totalProb;
+    const pEitherPair = EP/totalProb;
+    
+    // 百家樂期望值公式）
+    // 莊家賭注: 莊勝贏0.95倍（扣5%佣金），閒勝輸1倍，和局推注（0倍）
+    // 閒家賭注: 閒勝贏1倍，莊勝輸1倍，和局推注（0倍）
+    // 下對賭注: 純粹對子遊戲的單邊期望值
+    const bankerEVValue = pBanker * 0.95 + pPlayer * (-1) + pTie * 0;
+    const playerEVValue = pPlayer * 1 + pBanker * (-1) + pTie * 0;
+    
+    // === 純粹對子遊戲期望值計算（單邊）===
+    // 計算對子遊戲：一次發兩張牌，看是否相同
+    const totalRemaining = RANKS.reduce((sum, rank) => sum + counts[rank], 0);
+    let pairProbability = 0;
+    
+    if(totalRemaining >= 2) {
+      // 計算對子機率：第一張任意，第二張必須與第一張相同
+      let totalPairCombinations = 0;
+      let successfulPairCombinations = 0;
+      
+      for(let i = 0; i < RANKS.length; i++) {
+        const cardCount = counts[RANKS[i]];
+        if(cardCount > 0) {
+          // 第一張選這個rank的機率 × 第二張也選到這個rank的機率
+          const firstCardWeight = cardCount;
+          if(cardCount > 1) {
+            const secondCardWeight = cardCount - 1;
+            successfulPairCombinations += firstCardWeight * secondCardWeight;
+          }
+          totalPairCombinations += firstCardWeight * (totalRemaining - 1);
+        }
+      }
+      
+      pairProbability = totalPairCombinations > 0 ? successfulPairCombinations / totalPairCombinations : 0;
+    }
+    
+    // 單邊對子期望值 = 對子機率 × 11 + 不對子機率 × (-1)
+    const pairComboEVValue = pairProbability * 11 + (1 - pairProbability) * (-1);
+    
+    // 計算超級六真數
+    let runningCount = 0;
+    const totalCards = 416; // 8副牌總數
+    let seenCardCount = 0;
+    
+    // 計算已出牌的流水數
+    for (const rank of seen) {
+      const cardValue = RANK_VALUE[rank];
+      runningCount += SUPER6_VALUES[cardValue];
+      seenCardCount++;
+    }
+    
+    // 計算剩餘牌副：8 - (已出牌數/416)，取到小數後第1位
+    const remainingDecks = parseFloat((8 - (seenCardCount / totalCards)).toFixed(1));
+    const trueCount = remainingDecks > 0 ? (runningCount / remainingDecks) : 0;
+    
+    // 直接顯示期望值（不顯示機率）
+  bankerP.textContent = `${(bankerEVValue*100).toFixed(2)}%`;
+  playerP.textContent = `${(playerEVValue*100).toFixed(2)}%`;
+  pairComboP.textContent = `${(pairComboEVValue*100).toFixed(2)}%`;
+  super6True.textContent = `${trueCount.toFixed(2)}`;
+  
+  const elapsed = performance.now() - start;
+  statusSpan.textContent = `已更新 (${elapsed.toFixed(1)}ms)`;
+  }
+
+  // ------- 綁定事件 -------
+  // 移除手動計算按鈕，期望值現在自動更新
+
+  // 折疊顯示已加入牌
+  seenToggle.onclick = () => {
+    const open = seenDiv.style.display !== 'none';
+    if(open){
+      seenDiv.style.display='none';
+      seenToggle.textContent='展開';
+    } else {
+      seenDiv.style.display='flex';
+      seenToggle.textContent='收合';
+    }
+  };
+
+  undoBtn.onclick = () => {
+    if (history.length === 0) return;
+    seen = history.pop();
+    recomputeCounts();
+    updateUI(); // 這會自動觸發 exactCompute()
+  };
+
+  clearBtn.onclick = () => {
+    if (!confirm("確定要清空已出牌？")) return;
+    history.push([...seen]);
+    seen = [];
+    recomputeCounts();
+    updateUI(); // 這會自動觸發 exactCompute()
+  };
+
+  // ------- 啟動 -------
+  resetAll();
+  exactCompute();
+})();
+</script>
+</body>
+</html>
